@@ -30,7 +30,10 @@ return {
         },
       },
       notifier = { enabled = true },
-      quickfile = { enabled = true },
+      quickfile = {
+        enabled = true,
+        exclude = { 'latex', 'tmux' }, -- tmux has no Tree-sitter highlight queries
+      },
       scope = { enabled = true },
       statuscolumn = { enabled = true },
       words = { enabled = false },

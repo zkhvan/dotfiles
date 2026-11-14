@@ -55,7 +55,11 @@ local function start_treesitter(args)
     return
   end
 
-  if not vim.tbl_contains(HIGHLIGHTING_DISABLED, lang) then
+  local has_highlights, highlights = pcall(vim.treesitter.query.get, lang, 'highlights')
+  if vim.tbl_contains(HIGHLIGHTING_DISABLED, lang) or not has_highlights or not highlights then
+    vim.treesitter.stop(args.buf)
+    vim.bo[args.buf].syntax = ft
+  else
     pcall(vim.treesitter.start, args.buf, lang)
   end
 
