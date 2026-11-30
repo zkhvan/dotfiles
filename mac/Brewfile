@@ -3,6 +3,7 @@ tap "homebrew/cask-fonts"
 tap "homebrew/services"
 
 brew "fzf"
+# diffnav currently needs a source build; see diffnav/README.md.
 brew "git-delta"
 brew "git"
 brew "jq"

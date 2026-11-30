@@ -73,6 +73,7 @@
 [delta]
 	navigate = true
 	dark = true
+	syntax-theme = Tomorrow-Night
 
 	features = zebra-dark
 

@@ -37,10 +37,24 @@ zinit lucid as'program' for \
   'junegunn/fzf'
 
 export forgit_ignore='fgi'
+export forgit_checkout_file='gcof'
 export FORGIT_GI_REPO_LOCAL="${XDG_DATA_HOME}/forgit/gi/repos/dvcs/gitignore"
+# Use readable gray for relative timestamps in forgit.
+export FORGIT_LOG_FORMAT='%C(auto)%h%d %s %C(246)%cr%Creset'
+# Prefer the source-built diffnav with useUserDeltaTheme support over Homebrew.
+[[ -x "$HOME/go/bin/diffnav" ]] && path=("$HOME/go/bin" $path)
+# Render previews with delta, but pass raw diffs to diffnav on Enter.
+if __kz_has diffnav; then
+  export FORGIT_PREVIEW_PAGER='delta --paging=never'
+  export FORGIT_DIFF_PAGER='cat'
+  export FORGIT_SHOW_PAGER='cat'
+  export FORGIT_ENTER_PAGER='diffnav'
+  # Open the whole commit instead of upstream's intermediate file selector.
+  export FORGIT_LOG_FZF_OPTS='--bind="enter:execute(echo {} | grep -Eo [a-f0-9]+ | head -1 | xargs git show --color=never -U10 | diffnav)"'
+fi
 # fzf-git -- `` compl for git commands
 zinit lucid for \
-  'zkhvan/forgit' \
+  'wfxr/forgit' \
   'torifat/npms'
 
 # zinit light 'Aloxaf/fzf-tab'

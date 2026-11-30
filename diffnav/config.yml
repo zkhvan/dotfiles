@@ -1,0 +1,6 @@
+ui:
+  # Neutral dark UI; diff content uses Tomorrow Night from Git's delta config.
+  theme: one_half_dark
+  useUserDeltaTheme: true
+  # Avoid an empty left pane for added files. Toggle with 's' when needed.
+  sideBySide: false
