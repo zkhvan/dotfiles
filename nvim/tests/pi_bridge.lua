@@ -1,6 +1,6 @@
 -- Run from the repository root:
 -- nvim --headless -u NONE -l nvim/tests/pi_bridge.lua
-local original = { system = vim.system, notify = vim.notify, input = vim.ui.input }
+local original = { system = vim.system, notify = vim.notify, prompt = package.loaded['zkhvan.pi_prompt'] }
 local original_cwd = vim.fn.getcwd()
 local root = vim.fn.tempname() .. " project's files"
 vim.fn.mkdir(root, 'p')
@@ -32,9 +32,11 @@ local function scenario(kind, delivery_error, candidate_count)
   vim.notify = function(message)
     messages[#messages + 1] = message
   end
-  vim.ui.input = function(_, callback)
-    callback('explain this\nincluding edge cases')
-  end
+  package.loaded['zkhvan.pi_prompt'] = {
+    open = function(_, callback)
+      callback('explain this\nincluding edge cases')
+    end,
+  }
   vim.system = function(cmd, opts, callback)
     local result = { code = 0, stdout = '', stderr = '' }
     local command
@@ -163,7 +165,7 @@ local ok, err = xpcall(function()
   scenario('auto-local') -- Git root wins over the nested startup directory.
 end, debug.traceback)
 vim.system, vim.notify = original.system, original.notify
-vim.ui.input = original.input
+package.loaded['zkhvan.pi_prompt'] = original.prompt
 vim.cmd.cd(original_cwd)
 vim.fn.delete(root, 'rf')
 if not ok then

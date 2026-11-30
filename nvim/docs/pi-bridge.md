@@ -78,7 +78,16 @@ Mutagen. Avoid a broad local override covering projects you want Mutagen to
 handle.
 
 Existing mappings calling `send_prompt()` or `send_editor()` need no changes.
-The optional note uses Neovim’s standard input prompt.
+The optional note opens in a multiline floating buffer:
+
+- **Enter** adds a newline in insert mode.
+- **`:w`** or **Ctrl-S** submits the note (an empty note also submits).
+- **Ctrl-C** cancels without sending.
+- **Esc** leaves insert mode for normal Vim editing; **Esc** again or **q** in
+  normal mode cancels. Closing the window also cancels.
+
+The configured mappings are `<leader>aps` (send) and `<leader>api` (insert into
+Pi's input without submitting), in normal and visual modes.
 
 Use `:PiBridgeInfo` to inspect the target (`endpoint: local` for local mode), and
 `:PiBridgeRetarget` to explicitly switch projects. Each Neovim session retains
@@ -93,9 +102,12 @@ From the repository root:
 
 ```sh
 nvim --headless -u NONE -l nvim/tests/pi_bridge.lua
+nvim --headless -u NONE -l nvim/tests/pi_prompt.lua
 ```
 
 The tests mock process execution to check local and SSH discovery/delivery,
 Mutagen discovery, automatic local discovery, shell quoting, lock reuse,
 missing-socket recovery, ambiguous-session rejection, and refusal to fall back
-on broken/unmatched Mutagen configs or missing remote sessions.
+on broken/unmatched Mutagen configs or missing remote sessions. Prompt tests cover
+multiline and empty submission via `:w` and Ctrl-S, cancellation, and window/buffer cleanup. They do not require a running Pi or SSH
+server.

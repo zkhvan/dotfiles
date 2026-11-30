@@ -651,7 +651,7 @@ local function send(mode)
   end
 
   local label = mode == 'editor' and 'Insert into pi (optional note): ' or 'Message to pi (optional): '
-  vim.ui.input({ prompt = label }, function(input)
+  require('zkhvan.pi_prompt').open({ prompt = label }, function(input)
     if input == nil then
       return
     end
