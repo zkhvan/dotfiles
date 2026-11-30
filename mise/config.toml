@@ -45,3 +45,4 @@ rclone = "1.75.1"
 coder = "2.35.4"
 actionlint = "latest"
 shellcheck = "latest"
+"npm:obsidian-headless" = { version = "0.0.14", allow_builds = ["better-sqlite3"] }
