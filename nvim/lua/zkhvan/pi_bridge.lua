@@ -1,9 +1,9 @@
--- pi_bridge — host-side Neovim → pi bridge (Slice 4: Mutagen-derived discovery)
+-- pi_bridge — Neovim → pi bridge (local or SSH)
 --
 -- Sends the current visual selection (or current line in normal mode) to a
--- running pi TUI inside a Mutagen-synchronized VM, as a user prompt or an
--- editor insert. Talks to a global pi extension (~/.pi/agent/extensions/
--- nvim-bridge) over a warm multiplexed SSH connection via a small Node client.
+-- running pi TUI, as a user prompt or an editor insert. Talks to a global pi
+-- extension (~/.pi/agent/extensions/nvim-bridge) via a small Node client,
+-- either directly on the host or over a warm multiplexed SSH connection.
 --
 -- Targeting is derived from the selected buffer's Mutagen configuration:
 --   * walk up from the buffer for mutagen.yml/.yaml, pick the most specific
@@ -11,7 +11,9 @@
 --   * canonicalize a relative `beta` against the remote $HOME over SSH (cached);
 --   * read the per-process registry on the VM, filter by canonical VM root,
 --     ping each candidate, and auto-select the single live match (cached).
--- Explicit overrides (mapping triples) take precedence over discovery.
+-- Explicit overrides (local or SSH) take precedence over discovery. Without
+-- any ancestor Mutagen config, use the local Git root (or startup directory).
+-- See nvim/docs/pi-bridge.md for configuration examples.
 
 local M = {}
 
@@ -19,12 +21,13 @@ local MAX_REQUEST_BYTES = 1024 * 1024 -- 1 MiB, must match the extension
 
 --- @class zkhvan.pi_bridge.Override
 --- @field host_root string     absolute host path root
---- @field vm_root string       canonical VM path root (taken as-is)
---- @field ssh_endpoint string  [user@]host reachable from the host machine
+--- @field transport? 'ssh'|'local'  defaults to ssh; local bypasses SSH entirely
+--- @field vm_root? string      canonical target root; local defaults to host_root
+--- @field ssh_endpoint? string [user@]host; required for ssh transport
 
 --- @class zkhvan.pi_bridge.Config
 --- @field overrides? zkhvan.pi_bridge.Override[]  explicit mappings (win over discovery)
---- @field node_path? string     fallback VM node path if a registry entry lacks one
+--- @field node_path? string     fallback target node path if a registry entry lacks one
 --- @field control_path? string  SSH ControlPath template (defaults under cache)
 
 --- @type zkhvan.pi_bridge.Config?
@@ -57,7 +60,16 @@ end
 
 --- @param opts zkhvan.pi_bridge.Config
 function M.setup(opts)
-  config = opts or {}
+  opts = opts or {}
+  for _, o in ipairs(opts.overrides or {}) do
+    assert(type(o.host_root) == 'string' and o.host_root ~= '', 'pi bridge: override requires host_root')
+    assert(o.transport == nil or o.transport == 'ssh' or o.transport == 'local', 'pi bridge: invalid transport')
+    if o.transport ~= 'local' then
+      assert(type(o.ssh_endpoint) == 'string' and o.ssh_endpoint ~= '', 'pi bridge: SSH override requires ssh_endpoint')
+      assert(type(o.vm_root) == 'string' and o.vm_root ~= '', 'pi bridge: SSH override requires vm_root')
+    end
+  end
+  config = opts
   -- Anchor the session lock on where Neovim was started (captured before any
   -- later :cd / rooter changes). PiBridgeRetarget re-locks if needed.
   home_cwd = vim.fn.getcwd()
@@ -70,7 +82,7 @@ function M.setup(opts)
 end
 
 -- ---------------------------------------------------------------------------
--- shell / ssh helpers
+-- shell / transport helpers (empty endpoint is the internal local sentinel)
 -- ---------------------------------------------------------------------------
 
 --- Single-quote a string for a POSIX remote shell.
@@ -98,14 +110,29 @@ local function ssh_base()
   }
 end
 
---- Run one remote command synchronously. `remote_cmd` is a single pre-quoted
---- string handed to the remote login shell. Returns the vim.system result.
-local function ssh_run(endpoint, remote_cmd, stdin, timeout)
+local function endpoint_label(endpoint)
+  return endpoint == '' and 'local' or endpoint
+end
+
+--- Build a command without shell interpretation locally; quote argv for SSH.
+local function transport_command(endpoint, argv)
+  if endpoint == '' then
+    return argv
+  end
+  local quoted = {}
+  for _, arg in ipairs(argv) do
+    quoted[#quoted + 1] = shquote(arg)
+  end
   local cmd = ssh_base()
   cmd[#cmd + 1] = endpoint
-  cmd[#cmd + 1] = remote_cmd
+  cmd[#cmd + 1] = table.concat(quoted, ' ')
+  return cmd
+end
+
+--- Execute on the target machine, directly for local targets or through SSH.
+local function target_run(endpoint, argv, stdin, timeout)
   return vim
-    .system(cmd, { stdin = stdin, text = true, timeout = timeout or 8000 })
+    .system(transport_command(endpoint, argv), { stdin = stdin, text = true, timeout = timeout or 8000 })
     :wait()
 end
 
@@ -212,7 +239,7 @@ end
 
 --- Location metadata for the message. Degrades to an unmapped host-only label
 --- when the buffer is outside the locked project (or unnamed) so the selection
---- still sends, but pi is told it cannot open surrounding VM context.
+--- still sends, but pi is told it cannot open surrounding target context.
 --- @return string location, boolean degraded
 local function build_location(abs, host_root, vm_root, lo, hi, modified)
   local range = line_label(lo, hi)
@@ -259,7 +286,7 @@ local function canonical_vm_root(endpoint, rpath)
     return root_cache[key]
   end
   local inner = 'cd -- "$HOME" && cd -- ' .. shquote(rpath) .. ' && pwd -P'
-  local r = ssh_run(endpoint, 'sh -c ' .. shquote(inner), nil, 8000)
+  local r = target_run(endpoint, { 'sh', '-c', inner }, nil, 8000)
   if r.code ~= 0 then
     local d = vim.trim(r.stderr or '')
     return nil, d ~= '' and d or ('canonicalization failed (exit ' .. tostring(r.code) .. ')')
@@ -276,11 +303,15 @@ end
 local function run_yq(mutagen_file)
   local expr = '(.sync // {}) | to_entries | '
     .. 'map(select(.key != "defaults") | {"name": .key, "alpha": .value.alpha, "beta": .value.beta})'
-  local r = vim
-    .system({ 'yq', '-o=json', '-I=0', expr, mutagen_file }, { text = true, timeout = 5000 })
-    :wait()
+  local ok_run, r = pcall(function()
+    return vim.system({ 'yq', '-o=json', '-I=0', expr, mutagen_file }, { text = true, timeout = 5000 }):wait()
+  end)
+  if not ok_run then
+    return nil, tostring(r)
+  end
   if r.code ~= 0 then
-    return nil, vim.trim(r.stderr or '') 
+    local detail = vim.trim(r.stderr or '')
+    return nil, detail ~= '' and detail or ('yq exited with code ' .. tostring(r.code))
   end
   local out = vim.trim(r.stdout or '')
   if out == '' then
@@ -297,7 +328,7 @@ end
 --- entry's local alpha resolved to an absolute host path.
 local function collect_entries(abs)
   local entries = {}
-  local yq_missing = false
+  local config_found, discovery_error = false, nil
   -- Start at `abs` itself when it is a directory (a startup-cwd anchor that is
   -- a project root with a root-level mutagen.yml); otherwise treat `abs` as a
   -- file and start from its containing directory.
@@ -308,6 +339,7 @@ local function collect_entries(abs)
     for _, fname in ipairs({ 'mutagen.yml', 'mutagen.yaml' }) do
       local mf = dir .. '/' .. fname
       if vim.fn.filereadable(mf) == 1 then
+        config_found = true
         local list, err = run_yq(mf)
         if list then
           for _, e in ipairs(list) do
@@ -318,8 +350,8 @@ local function collect_entries(abs)
               end
             end
           end
-        elseif err and err:find('yq') then
-          yq_missing = true
+        else
+          discovery_error = 'could not read Mutagen config ' .. mf .. ': ' .. (err or 'unknown error')
         end
       end
     end
@@ -329,7 +361,7 @@ local function collect_entries(abs)
     end
     dir = parent
   end
-  return entries, yq_missing
+  return entries, discovery_error, config_found
 end
 
 --- Resolve the buffer path to a mapping via override (explicit-wins) or Mutagen.
@@ -342,7 +374,13 @@ local function resolve_mapping(abs)
     if hr and contains(hr, abs) then
       local d = depth(hr)
       if not best_ovr_depth or d > best_ovr_depth then
-        best_ovr, best_ovr_depth = { endpoint = o.ssh_endpoint, host_root = hr, vm_root = (o.vm_root:gsub('/+$', '')) }, d
+        local is_local = o.transport == 'local'
+        best_ovr = {
+          endpoint = is_local and '' or o.ssh_endpoint,
+          host_root = hr,
+          vm_root = is_local and canon_host(o.vm_root or hr) or (o.vm_root:gsub('/+$', '')),
+        }
+        best_ovr_depth = d
       end
     end
   end
@@ -351,9 +389,18 @@ local function resolve_mapping(abs)
   end
 
   -- 2) Mutagen discovery: most-specific containing alpha.
-  local entries, yq_missing = collect_entries(abs)
-  if yq_missing then
-    return nil, 'yq not found on host; install yq (mikefarah) or add an override'
+  local entries, discovery_error, config_found = collect_entries(abs)
+  if discovery_error then
+    return nil, discovery_error
+  end
+  if not config_found then
+    -- Never fall back on a broken/unmatched Mutagen config or remote failure.
+    local home = home_cwd and canon_host(home_cwd)
+    local root = vim.fs.root(abs, { '.git' })
+      or (home and contains(home, abs) and home)
+      or ((vim.fn.isdirectory(abs) == 1) and abs or vim.fn.fnamemodify(abs, ':h'))
+    root = canon_host(root)
+    return { endpoint = '', host_root = root, vm_root = root }
   end
   local matches = {}
   for _, e in ipairs(entries) do
@@ -389,10 +436,10 @@ end
 --- Read + filter + ping. Returns the list of live matching registry entries.
 --- @return table[]? live, string? error
 local function discover_live(endpoint, vm_root)
-  local read = ssh_run(endpoint, 'sh -c ' .. shquote(READ_REGISTRY), nil, 6000)
+  local read = target_run(endpoint, { 'sh', '-c', READ_REGISTRY }, nil, 6000)
   if read.code ~= 0 then
     local d = vim.trim(read.stderr or '')
-    return nil, 'registry read failed on ' .. endpoint .. (d ~= '' and (': ' .. d) or '')
+    return nil, 'registry read failed on ' .. endpoint_label(endpoint) .. (d ~= '' and (': ' .. d) or '')
   end
 
   local candidates = {}
@@ -403,15 +450,14 @@ local function discover_live(endpoint, vm_root)
     end
   end
   if #candidates == 0 then
-    return nil, 'no pi session registered for ' .. vm_root .. ' on ' .. endpoint
+    return nil, 'no pi session registered for ' .. vm_root .. ' on ' .. endpoint_label(endpoint)
   end
 
   local live = {}
   for _, e in ipairs(candidates) do
     local node = e.node or (config and config.node_path)
     if node and e.client and e.socket then
-      local remote = shquote(node) .. ' ' .. shquote(e.client) .. ' ' .. shquote(e.socket)
-      local pr = ssh_run(endpoint, remote, '{"op":"ping"}\n', 6000)
+      local pr = target_run(endpoint, { node, e.client, e.socket }, '{"op":"ping"}\n', 6000)
       local ack = first_json_line(pr.stdout)
       if ack and ack.ok and ack.pid == e.pid then
         e.node = node
@@ -420,7 +466,7 @@ local function discover_live(endpoint, vm_root)
     end
   end
   if #live == 0 then
-    return nil, 'no live pi session for ' .. vm_root .. ' on ' .. endpoint .. ' (stale registry)'
+    return nil, 'no live pi session for ' .. vm_root .. ' on ' .. endpoint_label(endpoint) .. ' (stale registry)'
   end
   return live
 end
@@ -506,7 +552,7 @@ local function ensure_lock(buf_abs)
     end
     return nil, err
   end
-  return nil, 'no Mutagen mapping for the startup directory or the current buffer; add an override'
+  return nil, 'no target for the startup directory or the current buffer; add an override'
 end
 
 -- ---------------------------------------------------------------------------
@@ -558,10 +604,7 @@ local function dispatch(mode, text, target)
     return
   end
 
-  local remote = shquote(target.node) .. ' ' .. shquote(target.client) .. ' ' .. shquote(target.socket)
-  local cmd = ssh_base()
-  cmd[#cmd + 1] = target.endpoint
-  cmd[#cmd + 1] = remote
+  local cmd = transport_command(target.endpoint, { target.node, target.client, target.socket })
 
   vim.system(cmd, { stdin = json .. '\n', text = true, timeout = 10000 }, function(obj)
     vim.schedule(function()
@@ -604,7 +647,7 @@ local function send(mode)
 
   local location, degraded = build_location(abs, lock.host_root, lock.vm_root, lo, hi, modified)
   if degraded then
-    notify('unmapped path: pi cannot open surrounding VM context', vim.log.levels.WARN)
+    notify('unmapped path: pi cannot open surrounding target context', vim.log.levels.WARN)
   end
 
   local label = mode == 'editor' and 'Insert into pi (optional note): ' or 'Message to pi (optional): '
@@ -671,7 +714,7 @@ function M.info()
   end
 
   out[#out + 1] = ('  LOCKED pid   : %s (%s)'):format(tostring(lock.target.pid), tostring(lock.target.name or 'unnamed'))
-  out[#out + 1] = '  endpoint     : ' .. lock.endpoint
+  out[#out + 1] = '  endpoint     : ' .. endpoint_label(lock.endpoint)
   out[#out + 1] = '  host_root    : ' .. lock.host_root
   out[#out + 1] = '  vm_root      : ' .. lock.vm_root
   out[#out + 1] = '  socket       : ' .. lock.target.socket
