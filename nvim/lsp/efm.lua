@@ -18,7 +18,36 @@
 --- })
 --- ```
 
+-- Adapted from efmls-configs-nvim/lua/efmls-configs/linters/actionlint.lua
+local actionlint = {
+  prefix = 'actionlint',
+  lintSource = 'efm/actionlint',
+  lintCommand = 'actionlint -no-color -oneline -stdin-filename "${INPUT}" -',
+  lintStdin = true,
+  lintAfterOpen = true,
+  lintFormats = {
+    '%f:%l:%c: %.%#: SC%n:%trror:%m',
+    '%f:%l:%c: %.%#: SC%n:%tarning:%m',
+    '%f:%l:%c: %.%#: SC%n:%tnfo:%m',
+    '%f:%l:%c: %m',
+  },
+}
+
 return {
   cmd = { 'efm-langserver' },
-  root_markers = { '.git' },
+  filetypes = { 'yaml' },
+  -- Only attach to GitHub workflow files (actionlint errors on other yaml)
+  root_dir = function(bufnr, on_dir)
+    local parent = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+    if vim.endswith(parent, '/.github/workflows') then
+      on_dir(vim.fs.dirname(vim.fs.dirname(parent)))
+    end
+  end,
+  init_options = { documentFormatting = false },
+  settings = {
+    rootMarkers = { '.git/' },
+    languages = {
+      yaml = { actionlint },
+    },
+  },
 }

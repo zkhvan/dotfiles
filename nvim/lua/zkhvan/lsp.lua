@@ -1,6 +1,7 @@
 vim.lsp.enable('basedpyright')
 vim.lsp.enable('bashls')
 vim.lsp.enable('circleci_ls')
+vim.lsp.enable('efm')
 vim.lsp.enable('gopls')
 vim.lsp.enable('helm_ls')
 vim.lsp.enable('jsonls')
