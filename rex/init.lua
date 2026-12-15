@@ -1,4 +1,5 @@
 require('swap_pane')
+require('focus_pane')
 
 rex.mode('prefix', { exclusive = true })
 
@@ -14,14 +15,14 @@ rex.bind('prefix/z', 'pane.zoom')
 rex.bind('prefix/shift+[', 'swap_pane', { previous = true })
 rex.bind('prefix/shift+]', 'swap_pane', { previous = false })
 
-rex.bind('prefix/h', 'pane.focus', { direction = 'left' })
-rex.bind('prefix/ctrl+h', 'pane.focus', { direction = 'left' })
-rex.bind('prefix/j', 'pane.focus', { direction = 'down' })
-rex.bind('prefix/ctrl+j', 'pane.focus', { direction = 'down' })
-rex.bind('prefix/k', 'pane.focus', { direction = 'up' })
-rex.bind('prefix/ctrl+k', 'pane.focus', { direction = 'up' })
-rex.bind('prefix/l', 'pane.focus', { direction = 'right' })
-rex.bind('prefix/ctrl+l', 'pane.focus', { direction = 'right' })
+for _, binding in ipairs({
+  { 'h', 'left' }, { 'j', 'down' }, { 'k', 'up' }, { 'l', 'right' },
+}) do
+  local key, direction = binding[1], binding[2]
+  rex.bind('prefix/' .. key, 'focus_pane_remembered', { direction = direction })
+  rex.bind('prefix/ctrl+' .. key, 'focus_pane_remembered', { direction = direction })
+  rex.bind('alt+cmd+' .. direction, 'focus_pane_remembered', { direction = direction })
+end
 
 rex.bind('prefix/r', 'client.mode.enter', { name = 'repeat' })
 rex.bind('prefix/shift+h', 'pane.resize', { amount = 4, direction = 'left' })
