@@ -21,7 +21,7 @@ function M.open(opts, callback)
     col = math.max(0, math.floor((vim.o.columns - width - 2) / 2)),
     title = ' ' .. opts.prompt .. ' ',
     title_pos = 'left',
-    footer = ' Enter: newline | :w / Ctrl-S: submit | Ctrl-C: cancel ',
+    footer = ' Enter: newline | :w / :wq / Ctrl-S: submit | Ctrl-C: cancel ',
     footer_pos = 'left',
   })
   vim.wo[win].wrap = true
@@ -49,7 +49,15 @@ function M.open(opts, callback)
   end
   vim.api.nvim_create_autocmd('BufWriteCmd', {
     buffer = buf,
-    callback = submit,
+    callback = function()
+      local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n')
+      vim.bo[buf].modified = false
+      -- Let :wq close the prompt before cleaning up; closing it here would
+      -- make the remaining quit act on the editor window underneath.
+      vim.schedule(function()
+        finish(text)
+      end)
+    end,
   })
   local map_opts = { buffer = buf, silent = true, nowait = true }
   vim.keymap.set({ 'n', 'i' }, '<C-s>', submit, map_opts)
@@ -59,7 +67,10 @@ function M.open(opts, callback)
   vim.api.nvim_create_autocmd('WinClosed', {
     pattern = tostring(win),
     once = true,
-    callback = cancel,
+    callback = function()
+      -- A write may already have queued submission. Let that finish first.
+      vim.schedule(cancel)
+    end,
   })
   vim.cmd.startinsert()
 end
