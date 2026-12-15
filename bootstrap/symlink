@@ -61,6 +61,8 @@ __symlink() {
     ".config/wezterm"
   kz-symlink "ghostty" \
     ".config/ghostty"
+  kz-symlink "rex" \
+    ".config/rex"
   kz-symlink "diffnav" \
     ".config/diffnav"
   kz-symlink "z" \
