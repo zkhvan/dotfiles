@@ -12,6 +12,7 @@ rex.bind('prefix/p', 'client.tab.previous')
 rex.bind('prefix/ctrl+p', 'session.switch')
 rex.bind('prefix/backspace', 'session.previous')
 rex.bind('prefix/z', 'pane.zoom')
+rex.bind('prefix/[', 'pane.copy_mode.enter')
 rex.bind('prefix/shift+[', 'swap_pane', { previous = true })
 rex.bind('prefix/shift+]', 'swap_pane', { previous = false })
 
