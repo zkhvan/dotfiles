@@ -1,3 +1,5 @@
+require('swap_pane')
+
 rex.mode('prefix', { exclusive = true })
 
 rex.bind('prefix/ctrl+b', 'pane.send_key', { key = 'ctrl+b' })
@@ -9,6 +11,8 @@ rex.bind('prefix/p', 'client.tab.previous')
 rex.bind('prefix/ctrl+p', 'session.switch')
 rex.bind('prefix/backspace', 'session.previous')
 rex.bind('prefix/z', 'pane.zoom')
+rex.bind('prefix/shift+[', 'swap_pane', { previous = true })
+rex.bind('prefix/shift+]', 'swap_pane', { previous = false })
 
 rex.bind('prefix/h', 'pane.focus', { direction = 'left' })
 rex.bind('prefix/ctrl+h', 'pane.focus', { direction = 'left' })
