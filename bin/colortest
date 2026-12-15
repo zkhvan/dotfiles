@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+
+# Display ANSI colors, the 256-color palette, and a true-color gradient.
+
+printf 'ANSI colors\n'
+printf '\033[1;31mRed \033[32mGreen \033[33mYellow \033[34mBlue \033[35mMagenta \033[36mCyan \033[0m\n'
+
+printf '\n256-color palette\n'
+for ((i = 0; i < 256; i++)); do
+  printf '\033[48;5;%dm %3s \033[0m' "$i" "$i"
+  if (( (i + 1) % 16 == 0 )); then
+    printf '\n'
+  fi
+done
+
+printf '\n24-bit true-color gradient\n'
+awk 'BEGIN {
+  for (i = 0; i < 80; i++) {
+    r = int(255 * (79 - i) / 79)
+    g = int(255 * i / 79)
+    printf "\033[48;2;%d;%d;128m ", r, g
+  }
+  printf "\033[0m\n"
+}'
